@@ -1,0 +1,11 @@
+stages:
+    - install
+    - build
+instal-backend:
+    stage: install
+    script: 
+        - pip install -r requirements.txt
+build:
+    stage: build
+    script:
+        - docker build -t backend-image
