@@ -16,7 +16,7 @@ docker:
     script:
         - docker version
         - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin $CI_REGISTRY
-        - docker build -t $CI_REGISTRY_IMAGE:latest .
+        - docker build -t $CI_REGISTRY_IMAGE:latest ./backend
         - docker push $CI_REGISTRY_IMAGE:latest
     
   
