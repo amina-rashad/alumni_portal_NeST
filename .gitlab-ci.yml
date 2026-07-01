@@ -1,7 +1,7 @@
 image: python:3.12
 stages:
     - install
-    - doker
+    - docker
 instal-backend:
     stage: install
     script: 
