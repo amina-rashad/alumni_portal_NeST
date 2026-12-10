@@ -664,6 +664,7 @@ export const adminApi = {
   checkEmailExists: (email: string) =>
     apiRequest<{
       valid_format: boolean;
+      is_disposable?: boolean;
       exists: boolean;
       message: string;
       existing_user?: { full_name: string; role: string; user_type: string };

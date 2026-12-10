@@ -11,6 +11,19 @@ env_path = os.path.join(os.path.dirname(__file__), ".env")
 load_dotenv(env_path)
 
 
+def _parse_cors_origins(raw_value: str, defaults: list[str]) -> list[str]:
+    """Parse comma-separated CORS origins, rejecting wildcards."""
+    if raw_value:
+        origins = [
+            origin.strip().rstrip("/")
+            for origin in raw_value.split(",")
+            if origin.strip() and origin.strip() != "*"
+        ]
+        if origins:
+            return origins
+    return defaults
+
+
 class Config:
     """Base configuration class."""
 
@@ -47,11 +60,25 @@ class Config:
 class DevelopmentConfig(Config):
     """Development configuration."""
     DEBUG = True
+    CORS_ALLOWED_ORIGINS = _parse_cors_origins(
+        os.getenv("CORS_ALLOWED_ORIGINS", ""),
+        [
+            "http://localhost:5180",
+            "http://127.0.0.1:5180",
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "https://ndaconnect.nestdigital.com",
+        ],
+    )
 
 
 class ProductionConfig(Config):
     """Production configuration."""
     DEBUG = False
+    CORS_ALLOWED_ORIGINS = _parse_cors_origins(
+        os.getenv("CORS_ALLOWED_ORIGINS", ""),
+        ["https://ndaconnect.nestdigital.com"],
+    )
 
 
 config_by_name = {
