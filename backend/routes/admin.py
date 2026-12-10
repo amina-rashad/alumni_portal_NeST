@@ -17,6 +17,8 @@ from .applications import serialize_timeline
 from .recruiter import serialize_email_history, build_status_email_content
 from utils.mailer import send_email
 from utils.date_helpers import format_datetime_utc
+from utils.email_validation import validate_email_address
+from utils.rate_limiter import check_rate_limit
 import re
 import secrets
 import uuid
@@ -600,18 +602,23 @@ def get_bulk_upload_history():
 @jwt_required()
 @admin_required
 def check_email_exists():
-    """Check if an email address is already registered in the system."""
-    raw_email = (request.args.get("email") or "").strip().lower()
+    """Check if an email address is valid, non-disposable, and not already registered."""
+    is_valid, raw_email, err_msg, is_disposable = validate_email_address(
+        request.args.get("email"),
+        context="admin_check_email",
+        client_ip=request.remote_addr,
+    )
     if not raw_email:
         return jsonify({"success": False, "message": "Email parameter is required."}), 400
 
-    if not EMAIL_REGEX.match(raw_email):
+    if not is_valid:
         return jsonify({
             "success": True,
             "data": {
-                "valid_format": False,
+                "valid_format": not is_disposable and False,
+                "is_disposable": is_disposable,
                 "exists": False,
-                "message": "Please enter a valid email address."
+                "message": err_msg,
             }
         }), 200
 
@@ -652,11 +659,17 @@ def check_email_exists():
 @admin_required
 def create_user():
     """Create a new user manually by an admin."""
+    db = get_db()
+    allowed, retry_after = check_rate_limit(f"admin_create_user:{request.remote_addr}", 60, 60, db=db)
+    if not allowed:
+        return jsonify({
+            "success": False,
+            "message": f"Too many account creation requests. Please retry in {retry_after} seconds."
+        }), 429
+
     data = request.get_json()
     if not data or "email" not in data or "password" not in data:
         return jsonify({"success": False, "message": "Email and password required."}), 400
-        
-    db = get_db()
     
     # Secure role assignment: Only super_admin can create admin or super_admin users
     creator = get_user_from_jwt()
@@ -670,9 +683,17 @@ def create_user():
                 "message": "Access denied. Only Super Admin can create Admin or Super Admin accounts."
             }), 403
 
-    raw_email = (data.get("email") or "").strip().lower()
-    if not raw_email or not EMAIL_REGEX.match(raw_email):
-        return jsonify({"success": False, "message": "Please provide a valid email address."}), 400
+    is_valid_email, raw_email, email_err, is_disposable = validate_email_address(
+        data.get("email"),
+        context="admin_create_user",
+        client_ip=request.remote_addr,
+    )
+    if not is_valid_email:
+        return jsonify({
+            "success": False,
+            "message": email_err or "Please provide a valid email address.",
+            "code": "DISPOSABLE_EMAIL" if is_disposable else "INVALID_EMAIL",
+        }), 400
 
     full_name = (data.get("full_name") or "").strip()
     if full_name and len(full_name) < 2:
@@ -760,14 +781,18 @@ def bulk_add_users():
     now = datetime.now(timezone.utc)
     
     for idx, u in enumerate(input_users):
-        email = str(u.get("email") or "").strip().lower()
+        is_valid_email, email, email_err, _ = validate_email_address(
+            u.get("email"),
+            context="admin_bulk_add",
+            client_ip=request.remote_addr,
+        )
         if not email:
             errors.append(f"Row {idx+1}: Missing email.")
             skipped_count += 1
             continue
             
-        if not EMAIL_REGEX.match(email):
-            errors.append(f"Row {idx+1} ({email}): Invalid email format.")
+        if not is_valid_email:
+            errors.append(f"Row {idx+1} ({email}): {email_err}")
             skipped_count += 1
             continue
 
@@ -887,9 +912,17 @@ def update_user_status(user_id):
                     return jsonify({"success": False, "message": "Full name must be at least 2 characters."}), 400
                 update_data["full_name"] = name_val
             elif field == "email" and data[field] is not None:
-                new_email = str(data[field]).strip().lower()
-                if not new_email or not EMAIL_REGEX.match(new_email):
-                    return jsonify({"success": False, "message": "Please enter a valid email address."}), 400
+                is_valid_email, new_email, email_err, is_disposable = validate_email_address(
+                    data[field],
+                    context="admin_update_user",
+                    client_ip=request.remote_addr,
+                )
+                if not is_valid_email:
+                    return jsonify({
+                        "success": False,
+                        "message": email_err or "Please enter a valid email address.",
+                        "code": "DISPOSABLE_EMAIL" if is_disposable else "INVALID_EMAIL",
+                    }), 400
                 # Check for duplicate email across other users
                 dup = db["users"].find_one({
                     "_id": {"$ne": ObjectId(user_id)},
