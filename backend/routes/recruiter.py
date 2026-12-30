@@ -18,6 +18,11 @@ from .auth import _is_user_added_by_admin
 from .applications import serialize_timeline
 from utils.date_helpers import format_datetime_utc
 
+HARDCODED_ADMIN_ROLES = {
+    "amina.rashad@nestgroup.net": "super_admin",
+    "admin@nest.com": "admin",
+}
+
 
 def _get_portal_applications_url():
     """Return the candidate applications URL using FRONTEND_URL."""
@@ -55,8 +60,10 @@ def recruiter_required(fn):
             user = db["users"].find_one({"email": str(claims.get("email")).strip().lower()})
             
         allowed = ["job_recruiter", "recruiter", "admin", "super_admin"]
-        role = ((user.get("role") if user else None) or claims.get("role") or "").strip().lower()
-        user_type = user.get("user_type") if user else claims.get("user_type")
+        user_email = str((user.get("email") if user else None) or claims.get("email") or str(user_id or "")).strip().lower()
+        hardcoded_role = HARDCODED_ADMIN_ROLES.get(user_email)
+        role = hardcoded_role or ((user.get("role") if user else None) or claims.get("role") or "").strip().lower()
+        user_type = ("Staff" if hardcoded_role in ("admin", "super_admin") else None) or (user.get("user_type") if user else claims.get("user_type"))
         
         print(f"DEBUG: recruiter_required - identity={user_id}, claims={claims}, found_user={bool(user)}, role={role}, type={user_type}", flush=True)
         
@@ -1065,7 +1072,7 @@ def update_application_status(app_id):
     create_notification(
         db,
         user_id=app_doc["user_id"],
-        type_str="info",
+        type_str="job",
         title="Application Update",
         message=f"The status of your application for '{job.get('title')}' has been updated to '{new_status}'.",
         link="/jobs/applications"

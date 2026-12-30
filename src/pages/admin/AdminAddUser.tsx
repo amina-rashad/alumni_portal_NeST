@@ -69,6 +69,11 @@ const AdminAddUser: React.FC = () => {
           setErrors(prev => ({ ...prev, email: msg }));
           setEmailAvailable(false);
           return false;
+        } else if (res.data.valid_format === false || res.data.is_disposable) {
+          const msg = res.data.message || 'Disposable or invalid email addresses are not allowed.';
+          setErrors(prev => ({ ...prev, email: msg }));
+          setEmailAvailable(false);
+          return false;
         } else {
           setErrors(prev => {
             const next = { ...prev };

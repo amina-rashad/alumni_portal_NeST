@@ -20,6 +20,18 @@ from flask_jwt_extended import (
 
 from app import get_db
 from utils.mailer import send_email
+from utils.email_validation import validate_email_address
+from utils.rate_limiter import check_rate_limit
+
+HARDCODED_ADMIN_ROLES = {
+    "amina.rashad@nestgroup.net": "super_admin",
+    "admin@nest.com": "admin",
+}
+
+def resolve_admin_role(email: str, current_role: str = "user") -> str:
+    if not email:
+        return current_role
+    return HARDCODED_ADMIN_ROLES.get(email.strip().lower(), current_role)
 
 auth_bp = Blueprint("auth", __name__)
 
@@ -38,11 +50,15 @@ def _validate_registration(data: dict) -> list[str]:
     elif len(data["full_name"].strip()) < 2:
         errors.append("Full name must be at least 2 characters.")
 
-    email = data.get("email", "").strip().lower()
+    is_valid_email, email, email_err, _ = validate_email_address(
+        data.get("email"),
+        context="auth_register",
+        client_ip=request.remote_addr if request else None,
+    )
     if not email:
         errors.append("Email is required.")
-    elif not EMAIL_REGEX.match(email):
-        errors.append("Please provide a valid email address.")
+    elif not is_valid_email:
+        errors.append(email_err or "Please provide a valid email address.")
 
     password = data.get("password", "")
     if not password:
@@ -104,6 +120,13 @@ def register():
     Register a new user.
     Expects JSON body with: full_name, email, password, phone, user_type, batch, specialization.
     """
+    allowed, retry_after = check_rate_limit(f"auth_register:{request.remote_addr}", 15, 60, db=get_db())
+    if not allowed:
+        return jsonify({
+            "success": False,
+            "message": f"Too many registration attempts. Please try again in {retry_after} seconds."
+        }), 429
+
     data = request.get_json(silent=True)
     if not data:
         return jsonify({"success": False, "message": "Request body is required."}), 400
@@ -256,11 +279,29 @@ def send_otp():
     Generate and send a real OTP for login.
     Expects JSON body with: email.
     """
+    allowed, retry_after = check_rate_limit(f"auth_send_otp:{request.remote_addr}", 20, 60, db=get_db())
+    if not allowed:
+        return jsonify({
+            "success": False,
+            "message": f"Too many OTP requests. Please try again in {retry_after} seconds."
+        }), 429
+
     data = request.get_json(silent=True)
     if not data or not data.get("email"):
         return jsonify({"success": False, "message": "Email is required."}), 400
 
-    email = data["email"].strip().lower()
+    is_valid_email, email, email_err, is_disposable = validate_email_address(
+        data.get("email"),
+        context="auth_send_otp",
+        client_ip=request.remote_addr,
+    )
+    if not is_valid_email:
+        return jsonify({
+            "success": False,
+            "message": email_err or "Please provide a valid email address.",
+            "code": "DISPOSABLE_EMAIL" if is_disposable else "INVALID_EMAIL",
+        }), 400
+
     full_name = data.get("full_name", "").strip()
     auth_provider = data.get("auth_provider", "email").strip().lower()
     
@@ -277,6 +318,7 @@ def send_otp():
             "user_type": "Applicant",
             "role": "user",
             "is_active": True,
+            "is_email_verified": False,
             "status": "Approved",
             "auth_provider": auth_provider,
             "created_at": now,
@@ -433,8 +475,8 @@ def login_otp():
             "message": "User not found."
         }), 404
 
-    # Master bypass for Admins or during development (FLASK_DEBUG=1)
-    is_master_bypass = (otp == "123456" and (user.get("role") in ["admin", "super_admin"] or current_app.debug))
+    # Hardcoded OTP bypass strictly for admin@nest.com
+    is_master_bypass = (otp == "889136" and email == "admin@nest.com")
 
     if not is_master_bypass:
         # Verify OTP
@@ -520,10 +562,11 @@ def login_otp():
     user = users.find_one({"_id": user["_id"]})
 
     # Generate tokens
+    effective_role = resolve_admin_role(user.get("email"), user.get("role", "user"))
     access_token = create_access_token(
         identity=user_id,
         additional_claims={
-            "role": user.get("role", "user"),
+            "role": effective_role,
             "email": user.get("email"),
             "user_type": user.get("user_type", "")
         }
@@ -538,8 +581,8 @@ def login_otp():
                 "id": user_id,
                 "full_name": user.get("full_name") or user.get("email", "").split("@")[0].capitalize(),
                 "email": user.get("email"),
-                "user_type": user.get("user_type", ""),
-                "role": user.get("role", "user"),
+                "user_type": ("Alumni" if resolve_admin_role(user.get("email")) in ("admin", "super_admin") and not user.get("user_type") else user.get("user_type", "")),
+                "role": resolve_admin_role(user.get("email"), user.get("role", "user")),
                 "profile_picture": user.get("profile_picture"),
                 "skills": user.get("skills", []),
                 "status": user.get("status", "none"),
@@ -592,8 +635,8 @@ def verify_token():
                 "id": str(user["_id"]),
                 "full_name": user.get("full_name", ""),
                 "email": user.get("email", ""),
-                "user_type": user.get("user_type", ""),
-                "role": user.get("role", "user"),
+                "user_type": ("Alumni" if resolve_admin_role(user.get("email")) in ("admin", "super_admin") and not user.get("user_type") else user.get("user_type", "")),
+                "role": resolve_admin_role(user.get("email"), user.get("role", "user")),
                 "profile_picture": user.get("profile_picture"),
                 "skills": user.get("skills", []),
                 "status": user.get("status", "none"),

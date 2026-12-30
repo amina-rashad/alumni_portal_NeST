@@ -5,7 +5,7 @@ Registers all blueprints (route modules).
 """
 
 import os
-from flask import Flask
+from flask import Flask, request
 from flask.json.provider import DefaultJSONProvider
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager
@@ -37,7 +37,9 @@ def create_app(config_name=None):
     global mongo_client, db
 
     if config_name is None:
-        config_name = os.getenv("FLASK_ENV", "development")
+        config_name = os.getenv("FLASK_ENV", "production").strip().lower()
+    if config_name not in config_by_name:
+        config_name = "production"
 
     app = Flask(__name__)
     app.json_provider_class = MongoJSONProvider
@@ -46,15 +48,28 @@ def create_app(config_name=None):
     app.config['MAX_CONTENT_LENGTH'] = 500 * 1024 * 1024  # 500 MB Limit
     app.url_map.strict_slashes = False
 
-    # ── CORS ── allow all devices on the network to connect
-    CORS(app, resources={
-        r"/api/*": {
-            "origins": "*",
-            "methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-            "allow_headers": ["Content-Type", "Authorization"],
-            "supports_credentials": False,
-        }
-    })
+    # ── CORS ── strict origin allowlist (no wildcard or arbitrary origin reflection)
+    allowed_origins = app.config.get("CORS_ALLOWED_ORIGINS") or ["https://ndaconnect.nestdigital.com"]
+    CORS(
+        app,
+        resources={
+            r"/api/*": {
+                "origins": allowed_origins,
+                "methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+                "allow_headers": ["Content-Type", "Authorization"],
+                "supports_credentials": False,
+            }
+        },
+        vary_header=True,
+    )
+
+    @app.after_request
+    def _ensure_cors_vary_header(response):
+        if request.path.startswith("/api") and (
+            "Access-Control-Allow-Origin" in response.headers or "Origin" in request.headers
+        ):
+            response.vary.add("Origin")
+        return response
 
     # ── JWT ──
     jwt.init_app(app)
@@ -132,3 +147,7 @@ def _ensure_indexes():
 
     # Posts
     db["posts"].create_index("created_at")
+
+    # Distributed Rate Limits (auto-expiring TTL index)
+    db["rate_limits"].create_index("expires_at", expireAfterSeconds=0)
+    db["rate_limits"].create_index([("key", 1), ("created_at", 1)])
