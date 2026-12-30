@@ -9,6 +9,8 @@ import {
 } from 'lucide-react';
 import nestMainLogo from '../assets/nest_logo.png';
 import { getUser, authApi, notificationsApi, type AuthUser, isDirectApplicant, usersApi, isAuthenticated } from '../services/api';
+import toast from 'react-hot-toast';
+import { initApplicantPushNotifications, showBrowserNotificationPopup } from '../utils/pushNotifications';
 import UserAvatar from '../components/UserAvatar';
 import '../App.css';
 
@@ -319,10 +321,15 @@ const MainLayout: React.FC = () => {
   const profileRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLDivElement>(null);
 
+  const seenNotificationIdsRef = useRef<Set<string> | null>(null);
+
   useEffect(() => {
     if (user) {
+        if (isDirectApplicant(user)) {
+          initApplicantPushNotifications();
+        }
         fetchUnreadCount();
-        const interval = setInterval(fetchUnreadCount, 60000); // Poll every minute
+        const interval = setInterval(fetchUnreadCount, 30000); // Poll every 30s
         return () => clearInterval(interval);
     }
   }, [user]);
@@ -332,6 +339,20 @@ const MainLayout: React.FC = () => {
         const response = await notificationsApi.getNotifications();
         if (response.success && response.data) {
             setUnreadCount(response.data.unread_count);
+            const list = response.data.notifications || [];
+            if (seenNotificationIdsRef.current === null) {
+              seenNotificationIdsRef.current = new Set(list.map((n: any) => n.id));
+            } else if (isDirectApplicant(user)) {
+              const newlyArrived = list.filter(
+                (n: any) => !n.is_read && !seenNotificationIdsRef.current!.has(n.id)
+              );
+              newlyArrived.forEach((n: any) => {
+                seenNotificationIdsRef.current!.add(n.id);
+                toast(`${n.title}: ${n.message}`, { duration: 6000 });
+                showBrowserNotificationPopup(n.title, n.message, n.link || '/notifications', n.id);
+              });
+              list.forEach((n: any) => seenNotificationIdsRef.current!.add(n.id));
+            }
         }
     } catch (err) {
         console.error(err);

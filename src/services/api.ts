@@ -567,6 +567,17 @@ export const notificationsApi = {
   markAllAsRead: () => apiRequest('/notifications/read-all', { method: 'PATCH' }),
   deleteNotification: (id: string) => apiRequest(`/notifications/${id}`, { method: 'DELETE' }),
   deleteAllNotifications: () => apiRequest('/notifications/all', { method: 'DELETE' }),
+  getVapidPublicKey: () => apiRequest<{ public_key: string }>('/notifications/push/vapid-public-key'),
+  subscribePush: (subscription: PushSubscriptionJSON) =>
+    apiRequest('/notifications/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify(subscription),
+    }),
+  unsubscribePush: (endpoint: string) =>
+    apiRequest('/notifications/push/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint }),
+    }),
 };
 
 // ── Applications API ──

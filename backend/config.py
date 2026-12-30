@@ -44,6 +44,11 @@ class Config:
     MAIL_PASSWORD = os.getenv("MAIL_PASSWORD", "")
     MAIL_DEFAULT_SENDER = os.getenv("MAIL_DEFAULT_SENDER", "noreply@nestdigital.com")
 
+    # Web Push (VAPID) Settings
+    VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "")
+    VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "")
+    VAPID_CLAIMS_SUB = os.getenv("VAPID_CLAIMS_SUB", "mailto:ndaconnect@nestgroup.net")
+
 
 class DevelopmentConfig(Config):
     """Development configuration."""

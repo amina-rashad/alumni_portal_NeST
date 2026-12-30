@@ -274,7 +274,7 @@ const RecruiterApplications: React.FC = () => {
 
     lines.push('');
     lines.push('You can track the ongoing progress of all your applications anytime on your NDA Connect Candidate Portal:');
-    lines.push('http://localhost:5180/jobs/applications');
+    lines.push(`${window.location.origin}/jobs/applications`);
     lines.push('');
     lines.push('Warm regards,');
     lines.push(recruiter);

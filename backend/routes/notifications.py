@@ -3,9 +3,10 @@ Notifications Routes
 Handles user notifications for events, jobs, social interactions.
 """
 
+import json
 from datetime import datetime, timezone
 from bson import ObjectId
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, current_app, has_app_context
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
 from app import get_db
@@ -166,28 +167,143 @@ def delete_all_notifications():
     }), 200
 
 
+# ── Web Push Subscriptions (Applicant Background / Logged-out Notifications) ──
+
+@notifications_bp.route("/push/vapid-public-key", methods=["GET"])
+def get_vapid_public_key():
+    """Return the VAPID public key for browser Web Push subscription."""
+    public_key = current_app.config.get("VAPID_PUBLIC_KEY", "")
+    return jsonify({
+        "success": True,
+        "data": {"public_key": public_key},
+    }), 200
+
+
+@notifications_bp.route("/push/subscribe", methods=["POST"])
+@jwt_required()
+def subscribe_push():
+    """Save a browser Web Push subscription for the current user."""
+    user_id = get_jwt_identity()
+    data = request.get_json() or {}
+    endpoint = data.get("endpoint")
+    keys = data.get("keys") or {}
+
+    if not endpoint or not keys.get("p256dh") or not keys.get("auth"):
+        return jsonify({"success": False, "message": "Invalid push subscription payload."}), 400
+
+    db = get_db()
+    user = db["users"].find_one({"_id": ObjectId(user_id)})
+    user_type = str((user or {}).get("user_type") or "").strip().lower()
+    user_role = str((user or {}).get("role") or "").strip().lower()
+    is_applicant = user_type == "applicant" or user_role == "applicant"
+
+    db["push_subscriptions"].update_one(
+        {"endpoint": endpoint},
+        {
+            "$set": {
+                "user_id": ObjectId(user_id),
+                "endpoint": endpoint,
+                "keys": {"p256dh": keys["p256dh"], "auth": keys["auth"]},
+                "is_applicant": is_applicant,
+                "updated_at": datetime.now(timezone.utc),
+            }
+        },
+        upsert=True,
+    )
+    return jsonify({"success": True, "message": "Push subscription saved."}), 200
+
+
+@notifications_bp.route("/push/unsubscribe", methods=["POST"])
+@jwt_required()
+def unsubscribe_push():
+    """Remove a browser Web Push subscription."""
+    user_id = get_jwt_identity()
+    data = request.get_json() or {}
+    endpoint = data.get("endpoint")
+    if not endpoint:
+        return jsonify({"success": False, "message": "endpoint is required."}), 400
+
+    db = get_db()
+    db["push_subscriptions"].delete_one({"user_id": ObjectId(user_id), "endpoint": endpoint})
+    return jsonify({"success": True, "message": "Push subscription removed."}), 200
+
+
+def _send_web_push_to_applicant(db, target_user, title, message, link=None):
+    """Send Web Push notifications to all registered browsers for an applicant."""
+    if not target_user:
+        return
+    u_type = str(target_user.get("user_type") or "").strip().lower()
+    u_role = str(target_user.get("role") or "").strip().lower()
+    if u_type != "applicant" and u_role != "applicant":
+        return
+
+    if not has_app_context():
+        return
+
+    vapid_private = current_app.config.get("VAPID_PRIVATE_KEY")
+    vapid_sub = current_app.config.get("VAPID_CLAIMS_SUB", "mailto:ndaconnect@nestgroup.net")
+    if not vapid_private:
+        return
+
+    try:
+        from pywebpush import webpush, WebPushException
+    except ImportError:
+        return
+
+    subs = list(db["push_subscriptions"].find({"user_id": target_user["_id"]}))
+    if not subs:
+        return
+
+    payload = json.dumps({
+        "title": title,
+        "body": message,
+        "link": link or "/notifications",
+    })
+
+    for sub in subs:
+        try:
+            webpush(
+                subscription_info={
+                    "endpoint": sub["endpoint"],
+                    "keys": sub["keys"],
+                },
+                data=payload,
+                vapid_private_key=vapid_private,
+                vapid_claims={"sub": vapid_sub},
+            )
+        except WebPushException as exc:
+            if getattr(exc, "response", None) is not None and exc.response.status_code in (404, 410):
+                db["push_subscriptions"].delete_one({"_id": sub["_id"]})
+        except Exception as err:
+            print(f"Web Push send error: {err}")
+
+
 # ── Utility: Create Notification (for internal use by other modules) ──
 
 def create_notification(db, user_id, type_str, title, message, link=None):
     """Helper function to create a notification (called from other routes)."""
+    target_user = None
+    try:
+        target_user = db["users"].find_one({"_id": ObjectId(user_id) if isinstance(user_id, str) else user_id})
+    except Exception:
+        target_user = None
+
     # Dynamic path mapping based on user role to ensure managers stay inside their panels!
     mapped_link = link
-    if link:
+    if link and target_user:
         try:
-            target_user = db["users"].find_one({"_id": ObjectId(user_id) if isinstance(user_id, str) else user_id})
-            if target_user:
-                role = target_user.get("role")
-                if role == "event_manager":
-                    if link in ("/community", "/dashboard/activity", "/feed", "/community-feed"):
-                        mapped_link = "/event-manager/community-feed"
-                    elif link == "/events":
-                        mapped_link = "/event-manager/events"
-                elif role == "recruiter":
-                    if link in ("/community", "/dashboard/activity", "/feed", "/community-feed"):
-                        mapped_link = "/recruiter/community-feed"
-                else:
-                    if link == "/community":
-                        mapped_link = "/dashboard/activity"
+            role = target_user.get("role")
+            if role == "event_manager":
+                if link in ("/community", "/dashboard/activity", "/feed", "/community-feed"):
+                    mapped_link = "/event-manager/community-feed"
+                elif link == "/events":
+                    mapped_link = "/event-manager/events"
+            elif role == "recruiter":
+                if link in ("/community", "/dashboard/activity", "/feed", "/community-feed"):
+                    mapped_link = "/recruiter/community-feed"
+            else:
+                if link == "/community":
+                    mapped_link = "/dashboard/activity"
         except Exception as err:
             print(f"Error mapping notification link: {err}")
 
@@ -201,3 +317,4 @@ def create_notification(db, user_id, type_str, title, message, link=None):
         "created_at": datetime.now(timezone.utc),
     }
     db["notifications"].insert_one(doc)
+    _send_web_push_to_applicant(db, target_user, title, message, mapped_link)
