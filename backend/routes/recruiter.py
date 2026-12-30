@@ -7,7 +7,7 @@ Protected with JWT authentication and recruiter role check.
 from datetime import datetime, timezone
 import uuid
 from bson import ObjectId
-from flask import Blueprint, jsonify, request, current_app
+from flask import Blueprint, jsonify, request, current_app, has_app_context
 from flask_jwt_extended import get_jwt_identity, jwt_required
 import bcrypt
 
@@ -17,6 +17,17 @@ from utils.mailer import broadcast_email, send_email
 from .auth import _is_user_added_by_admin
 from .applications import serialize_timeline
 from utils.date_helpers import format_datetime_utc
+
+
+def _get_portal_applications_url():
+    """Return the candidate applications URL using FRONTEND_URL."""
+    import os
+    base_url = (
+        current_app.config.get("FRONTEND_URL")
+        if has_app_context()
+        else os.getenv("FRONTEND_URL")
+    ) or "https://ndaconnect.nestdigital.com"
+    return f"{base_url.rstrip('/')}/jobs/applications"
 
 recruiter_bp = Blueprint("recruiter", __name__)
 
@@ -168,6 +179,7 @@ def serialize_email_history(history):
 
 def build_status_email_content(candidate_name, job_title, company_name, job_location, prev_status, new_status, recruiter_name, interview_date=None, interview_time=None, interview_location=None, candidate_note=None):
     """Generates personalized plain text and responsive HTML email for application status change."""
+    portal_url = _get_portal_applications_url()
     status_colors = {
         "Applied": "#64748b",
         "Aptitude": "#d97706",
@@ -294,7 +306,7 @@ def build_status_email_content(candidate_name, job_title, company_name, job_loca
       </p>
 
       <div style="text-align: center; margin: 24px 0;">
-        <a href="http://localhost:5180/jobs/applications" style="display: inline-block; background-color: #c8102e; color: #ffffff !important; padding: 12px 28px; border-radius: 10px; font-weight: 700; text-decoration: none; font-size: 14px; box-shadow: 0 4px 12px rgba(200, 16, 46, 0.25);">
+        <a href="{portal_url}" style="display: inline-block; background-color: #c8102e; color: #ffffff !important; padding: 12px 28px; border-radius: 10px; font-weight: 700; text-decoration: none; font-size: 14px; box-shadow: 0 4px 12px rgba(200, 16, 46, 0.25);">
           View Application in Portal
         </a>
       </div>
@@ -331,7 +343,7 @@ Application Status Update:
 {f"- Recruiter Note: {clean_note}" if clean_note else ""}
 
 You can view your application status anytime on your NDA Connect portal:
-http://localhost:5180/jobs/applications
+{portal_url}
 
 Best regards,
 {recruiter_name}
@@ -903,16 +915,25 @@ def update_application_status(app_id):
     
     if not notes:
         return jsonify({"success": False, "message": "Recruiter internal comment / reason is mandatory."}), 400
-    
-    # Verify the application exists
-    app_doc = db["applications"].find_one({"_id": ObjectId(app_id)})
+
+    # Verify the application exists and user is authorized to update it
+    try:
+        app_doc = db["applications"].find_one({"_id": ObjectId(app_id)})
+    except Exception:
+        return jsonify({"success": False, "message": "Invalid application ID."}), 400
     if not app_doc:
         return jsonify({"success": False, "message": "Application not found."}), 404
-        
-    job = db["jobs"].find_one({"_id": app_doc["job_id"]})
+
+    job_id = app_doc.get("job_id")
+    if isinstance(job_id, str) and ObjectId.is_valid(job_id):
+        job_id = ObjectId(job_id)
+    job = db["jobs"].find_one({"_id": job_id}) if job_id else None
     user_doc = db["users"].find_one({"_id": ObjectId(user_id)})
-    
-    if not job or (job.get("posted_by") != user_id and user_doc.get("role") not in ["admin", "super_admin", "recruiter", "job_recruiter"]):
+
+    if not job or not user_doc or (
+        str(job.get("posted_by")) != str(user_id)
+        and user_doc.get("role") not in ["admin", "super_admin", "recruiter", "job_recruiter"]
+    ):
         return jsonify({"success": False, "message": "Access denied."}), 403
     
     now = datetime.now(timezone.utc)
@@ -1040,7 +1061,7 @@ def update_application_status(app_id):
         }
     )
 
-    # Notify the applicant
+    # Notify the applicant in-app
     create_notification(
         db,
         user_id=app_doc["user_id"],
@@ -1076,7 +1097,11 @@ def send_application_email(app_id):
     if not app_doc:
         return jsonify({"success": False, "message": "Application not found."}), 404
 
-    job = db["jobs"].find_one({"_id": app_doc["job_id"]}) or {}
+    job_id = app_doc.get("job_id")
+    if isinstance(job_id, str) and ObjectId.is_valid(job_id):
+        job_id = ObjectId(job_id)
+    job = db["jobs"].find_one({"_id": job_id}) if job_id else {}
+    job = job or {}
     user_doc = db["users"].find_one({"_id": ObjectId(user_id)})
     
     applicant_user = db["users"].find_one({"_id": ObjectId(app_doc["user_id"])}) if app_doc.get("user_id") else None
@@ -1108,10 +1133,11 @@ def send_application_email(app_id):
     candidate_note = custom_message
 
     if custom_message and custom_message.lower().startswith("dear "):
+        portal_url = _get_portal_applications_url()
         plain_body = f"""{custom_message}
 
 You can track the ongoing progress of all your applications anytime on your NDA Connect Candidate Portal:
-http://localhost:5180/jobs/applications
+{portal_url}
 
 Warm regards,
 {recruiter_name}
@@ -1132,7 +1158,7 @@ Phone: +91-484-4203333
     <div style="padding: 32px 30px; font-size: 14px; color: #334155;">
       {html_paragraphs}
       <div style="text-align: center; margin: 24px 0;">
-        <a href="http://localhost:5180/jobs/applications" style="display: inline-block; background-color: #c8102e; color: #ffffff !important; padding: 12px 28px; border-radius: 10px; font-weight: 700; text-decoration: none;">View Application in Portal</a>
+        <a href="{portal_url}" style="display: inline-block; background-color: #c8102e; color: #ffffff !important; padding: 12px 28px; border-radius: 10px; font-weight: 700; text-decoration: none;">View Application in Portal</a>
       </div>
       <p style="font-size: 13px; color: #475569; margin: 28px 0 0 0;">
         Warm regards,<br/><strong>{recruiter_name}</strong><br/>

@@ -18,6 +18,7 @@ class Config:
     SECRET_KEY = os.getenv("SECRET_KEY", "change-this-in-production")
     DEBUG = False
     MAX_CONTENT_LENGTH = 100 * 1024 * 1024  # 100 MB limit
+    FRONTEND_URL = os.getenv("FRONTEND_URL", "https://ndaconnect.nestdigital.com").rstrip("/")
 
     # MongoDB
     MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017/")
