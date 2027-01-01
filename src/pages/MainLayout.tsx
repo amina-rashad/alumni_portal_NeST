@@ -185,7 +185,9 @@ const MobileMenu: React.FC<MobileMenuProps & { menuGroups: NavGroup[] }> = ({ ac
               {(user.full_name?.trim() || user.email?.trim() || 'U').charAt(0).toUpperCase()}
             </div>
             <div>
-              <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>{user.full_name || (user.email ? user.email.split('@')[0] : 'User')}</div>
+              {user.full_name?.trim() ? (
+                <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>{user.full_name.trim()}</div>
+              ) : null}
               {user.user_type ? <div style={{ fontSize: '12px', color: '#64748b' }}>{user.user_type}</div> : null}
             </div>
           </div>
@@ -567,15 +569,17 @@ const MainLayout: React.FC = () => {
             >
               <UserAvatar
                 src={user?.profile_picture}
-                name={user?.full_name || (user?.email ? user.email.split('@')[0] : 'User')}
+                name={user?.full_name?.trim() || user?.user_type || user?.email || 'U'}
                 status={user?.status || (user?.user_type === 'Intern' ? 'open_to_work' : undefined)}
                 size={36}
                 bgColor="#c8102e"
               />
               <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.1, userSelect: 'none' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>{user?.full_name || (user?.email ? user.email.split('@')[0] : 'User')}</span>
-                </div>
+                {user?.full_name?.trim() ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>{user.full_name.trim()}</span>
+                  </div>
+                ) : null}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                   {user?.user_type ? (
                     <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 500 }}>{user.user_type}</span>

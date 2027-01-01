@@ -311,3 +311,31 @@ body,
     font-size: clamp(1.2rem, 4.5vw, 1.75rem);
   }
 }
+
+/* -- Recruiter Talent Mailing & Email Content Responsiveness -- */
+.recruiter-mail-grid {
+  display: grid;
+  grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+@media (max-width: 1024px) {
+  .recruiter-mail-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+}
+
+.email-preview-content {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.email-preview-content img,
+.email-preview-content table {
+  max-width: 100% !important;
+  height: auto;
+}

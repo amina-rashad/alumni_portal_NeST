@@ -76,21 +76,33 @@ const JobListings: React.FC = () => {
     setTimeout(() => setToast(null), 3000);
   };
 
-  const timeAgo = (dateStr: string | undefined) => {
-    if (!dateStr) return 'Recently';
+  const parseUtcTimestamp = (dateStr: string | undefined): number | null => {
+    if (!dateStr) return null;
     let cleanStr = String(dateStr).trim();
     if (!cleanStr.endsWith('Z') && !/[+-]\d{2}(:?\d{2})?$/.test(cleanStr)) {
       cleanStr += 'Z';
     }
     const parsedTime = new Date(cleanStr).getTime();
-    if (isNaN(parsedTime)) return 'Recently';
+    return isNaN(parsedTime) ? null : parsedTime;
+  };
+
+  const isRecentlyPosted = (dateStr: string | undefined, days = 7): boolean => {
+    const parsedTime = parseUtcTimestamp(dateStr);
+    if (parsedTime === null) return false;
+    const diffMs = Date.now() - parsedTime;
+    return diffMs >= 0 && diffMs <= days * 24 * 60 * 60 * 1000;
+  };
+
+  const timeAgo = (dateStr: string | undefined) => {
+    const parsedTime = parseUtcTimestamp(dateStr);
+    if (parsedTime === null) return 'Recently';
 
     const diffInSeconds = Math.floor((Date.now() - parsedTime) / 1000);
     if (diffInSeconds < 60) return 'Just now';
     if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m ago`;
     if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h ago`;
     if (diffInSeconds < 604800) return `${Math.floor(diffInSeconds / 86400)}d ago`;
-    return new Date(cleanStr).toLocaleDateString();
+    return new Date(parsedTime).toLocaleDateString();
   };
 
   const scrollToTop = () => {
@@ -131,7 +143,7 @@ const JobListings: React.FC = () => {
             postedAt: timeAgo(j.createdAt),
             createdAt: j.createdAt,
             is_active: j.is_active ?? true,
-            isNew: true, 
+            isNew: isRecentlyPosted(j.createdAt, 7),
             isUrgent: false
           }));
           

@@ -372,15 +372,23 @@ const Dashboard: React.FC = () => {
         }}>
           <div className="dashboard-banner-inner">
             <div className="dashboard-banner-text">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.5rem' }}>
-                <span style={{ fontWeight: 800, color: '#334155', letterSpacing: '0.12em', fontSize: '0.8rem', textTransform: 'uppercase' }}>Dashboard Overview</span>
-              </div>
-              <h1 className="dashboard-banner-title">
-                Welcome,<br />
-                <span style={{ color: '#EF4444' }}>{user ? user.full_name.split(' ')[0] : 'Amina'}</span>
-              </h1>
+              {(() => {
+                const firstName = (user?.full_name || '').trim().split(/\s+/)[0];
+                return (
+                  <h1 className="dashboard-banner-title">
+                    {firstName ? (
+                      <>
+                        Welcome,<br />
+                        <span style={{ color: '#EF4444' }}>{firstName}</span>
+                      </>
+                    ) : (
+                      'Welcome'
+                    )}
+                  </h1>
+                );
+              })()}
               <p style={{ fontSize: '1.2rem', color: '#64748B', lineHeight: 1.6, maxWidth: '480px', fontWeight: 500, margin: 0 }}>
-                Your alumni network is growing. Check out the latest updates and opportunities from classmates.
+                Stay connected with the NeST Digital community. Explore the latest career opportunities, learning programs, and updates on NDA Connect.
               </p>
             </div>
             <div className="dashboard-banner-img">

@@ -1301,28 +1301,44 @@ def mark_application_viewed(app_id):
 @jwt_required()
 @recruiter_required
 def get_talent_filters():
+    import re
     db = get_db()
-    
-    # Aggregate unique specializations and skills
-    specializations = db["users"].distinct("specialization")
-    raw_skills = db["users"].distinct("skills")
-    
-    # Standardize skills (could be list or string)
-    flat_skills = set()
-    for s in raw_skills:
-        if isinstance(s, list):
-            for item in s: flat_skills.add(item)
-        elif s:
-            flat_skills.add(s)
-            
+
+    # Build filter options from active posted jobs
+    active_jobs = list(db["jobs"].find({"is_active": {"$ne": False}}))
+
+    flat_skills = {}
+    spec_map = {}
+
+    for job in active_jobs:
+        raw_job_skills = job.get("skills_required") or job.get("skills") or []
+        if isinstance(raw_job_skills, str):
+            raw_job_skills = [s.strip() for s in re.split(r"[,;\n]+", raw_job_skills) if s.strip()]
+        elif isinstance(raw_job_skills, list):
+            expanded = []
+            for item in raw_job_skills:
+                if isinstance(item, str):
+                    expanded.extend([s.strip() for s in re.split(r"[,;]+", item) if s.strip()])
+            raw_job_skills = expanded
+
+        for s in raw_job_skills:
+            key = s.lower()
+            if key and key not in flat_skills:
+                flat_skills[key] = s
+
+        for field in ("department", "specialization"):
+            val = (job.get(field) or "").strip()
+            if val and val.lower() not in spec_map:
+                spec_map[val.lower()] = val
+
     # Get course titles
     courses = db["courses"].distinct("title")
-    
+
     return jsonify({
         "success": True,
         "data": {
-            "specializations": sorted([s for s in specializations if s]),
-            "skills": sorted(list(flat_skills)),
+            "specializations": sorted(spec_map.values(), key=lambda x: x.lower()),
+            "skills": sorted(flat_skills.values(), key=lambda x: x.lower()),
             "courses": sorted([c for c in courses if c])
         }
     }), 200
@@ -1331,46 +1347,81 @@ def get_talent_filters():
 @jwt_required()
 @recruiter_required
 def search_talents():
+    import re
     db = get_db()
-    skill_query = request.args.get("skill")
-    course_query = request.args.get("course")
-    spec_query = request.args.get("specialization")
-    job_id_query = request.args.get("job_id")
-    
+    skill_query = (request.args.get("skill") or "").strip()
+    course_query = (request.args.get("course") or "").strip()
+    spec_query = (request.args.get("specialization") or "").strip()
+    job_id_query = (request.args.get("job_id") or "").strip()
+
     query = {"role": {"$nin": ["admin", "super_admin", "recruiter", "job_recruiter"]}}
-    
+    and_conditions = []
+
     if spec_query:
-        query["specialization"] = spec_query
-        
-    if skill_query:
-        query["$or"] = [
-            {"skills": {"$regex": skill_query, "$options": "i"}},
-            {"skills": {"$in": [skill_query]}}
+        escaped_spec = re.escape(spec_query)
+        spec_user_ids = []
+        matching_jobs = list(db["jobs"].find({
+            "$or": [
+                {"department": {"$regex": f"^{escaped_spec}$", "$options": "i"}},
+                {"specialization": {"$regex": f"^{escaped_spec}$", "$options": "i"}},
+            ]
+        }, {"_id": 1}))
+        if matching_jobs:
+            job_oid_list = [j["_id"] for j in matching_jobs]
+            job_str_list = [str(j["_id"]) for j in matching_jobs]
+            apps = db["applications"].find({"job_id": {"$in": job_oid_list + job_str_list}}, {"user_id": 1})
+            for a in apps:
+                uid = a.get("user_id")
+                if isinstance(uid, str) and ObjectId.is_valid(uid):
+                    spec_user_ids.append(ObjectId(uid))
+                elif isinstance(uid, ObjectId):
+                    spec_user_ids.append(uid)
+
+        spec_or = [
+            {"specialization": {"$regex": escaped_spec, "$options": "i"}},
+            {"department": {"$regex": escaped_spec, "$options": "i"}},
         ]
-        
+        if spec_user_ids:
+            spec_or.append({"_id": {"$in": spec_user_ids}})
+        and_conditions.append({"$or": spec_or})
+
+    if skill_query:
+        escaped_skill = re.escape(skill_query)
+        and_conditions.append({
+            "$or": [
+                {"skills": {"$regex": escaped_skill, "$options": "i"}},
+                {"skills": {"$elemMatch": {"$regex": escaped_skill, "$options": "i"}}},
+            ]
+        })
+
     if course_query:
-        # Find users who have completed or are enrolled in this course
         course = db["courses"].find_one({"title": course_query})
         if course:
             enrollments = db["course_enrollments"].find({"course_id": course["_id"]})
-            user_ids = [e["user_id"] for e in enrollments]
-            query["_id"] = {"$in": user_ids}
+            user_ids = [
+                ObjectId(e["user_id"]) if isinstance(e.get("user_id"), str) and ObjectId.is_valid(e["user_id"]) else e.get("user_id")
+                for e in enrollments if e.get("user_id")
+            ]
+            and_conditions.append({"_id": {"$in": user_ids}})
 
     if job_id_query:
         try:
-            # Find all user_ids who applied for this job role
-            apps = db["applications"].find({"job_id": ObjectId(job_id_query)})
-            user_ids = [a["user_id"] for a in apps]
-            # If multiple filters are active (e.g. course and job), intersect user_ids
-            if "_id" in query and isinstance(query["_id"], dict) and "$in" in query["_id"]:
-                existing_in = set(query["_id"]["$in"])
-                query["_id"] = {"$in": list(existing_in.intersection(user_ids))}
-            else:
-                query["_id"] = {"$in": user_ids}
+            job_filters = [job_id_query]
+            if ObjectId.is_valid(job_id_query):
+                job_filters.append(ObjectId(job_id_query))
+            apps = db["applications"].find({"job_id": {"$in": job_filters}}, {"user_id": 1})
+            user_ids = [
+                ObjectId(a["user_id"]) if isinstance(a.get("user_id"), str) and ObjectId.is_valid(a["user_id"]) else a.get("user_id")
+                for a in apps if a.get("user_id")
+            ]
+            and_conditions.append({"_id": {"$in": user_ids}})
         except Exception:
             pass
 
-    talents_cursor = db["users"].find(query).limit(100)
+    if and_conditions:
+        query["$and"] = and_conditions
+
+    talents_cursor = db["users"].find(query).limit(200)
     talents_list = []
     for t in talents_cursor:
         talents_list.append({
