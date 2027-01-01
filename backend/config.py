@@ -31,6 +31,7 @@ class Config:
     SECRET_KEY = os.getenv("SECRET_KEY", "change-this-in-production")
     DEBUG = False
     MAX_CONTENT_LENGTH = 100 * 1024 * 1024  # 100 MB limit
+    FRONTEND_URL = os.getenv("FRONTEND_URL", "https://ndaconnect.nestdigital.com").rstrip("/")
 
     # MongoDB
     MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017/")
@@ -55,6 +56,11 @@ class Config:
     MAIL_USERNAME = os.getenv("MAIL_USERNAME", "")
     MAIL_PASSWORD = os.getenv("MAIL_PASSWORD", "")
     MAIL_DEFAULT_SENDER = os.getenv("MAIL_DEFAULT_SENDER", "noreply@nestdigital.com")
+
+    # Web Push (VAPID) Settings
+    VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "")
+    VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "")
+    VAPID_CLAIMS_SUB = os.getenv("VAPID_CLAIMS_SUB", "mailto:ndaconnect@nestgroup.net")
 
 
 class DevelopmentConfig(Config):

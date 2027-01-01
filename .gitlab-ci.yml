@@ -1,0 +1,22 @@
+image: python:3.12
+stages:
+    - install
+    - docker
+instal-backend:
+    stage: install
+    script: 
+        - pip install -r backend/requirements.txt
+docker:
+    stage: docker
+    image: docker:27
+    services:
+        - docker:27-dind
+    
+    
+    script:
+        - docker version
+        - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin $CI_REGISTRY
+        - docker build -t $CI_REGISTRY_IMAGE:latest ./backend
+        - docker push $CI_REGISTRY_IMAGE:latest
+    
+  

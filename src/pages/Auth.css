@@ -477,6 +477,8 @@
   .auth-container {
     grid-template-columns: 1fr;
     max-width: 500px;
+    max-height: 92vh;
+    overflow-y: auto;
   }
   .register-layout {
     grid-template-columns: 1fr;

@@ -34,6 +34,7 @@ const RecruiterMail: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [recipientSearch, setRecipientSearch] = useState('');
 
   const [mailContent, setMailContent] = useState({ subject: '', body: '' });
   const [showPreview, setShowPreview] = useState(false);
@@ -70,10 +71,13 @@ const RecruiterMail: React.FC = () => {
   };
 
   useEffect(() => {
-    handleSearch();
     loadFilters();
     loadJobs();
   }, []);
+
+  useEffect(() => {
+    handleSearch();
+  }, [searchParams.skill, searchParams.specialization, searchParams.job_id]);
 
   const loadJobs = async () => {
     try {
@@ -125,12 +129,28 @@ const RecruiterMail: React.FC = () => {
     setSelectedIds(newSelected);
   };
 
+  const filteredTalents = talents.filter((t) => {
+    const q = recipientSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (t.full_name || '').toLowerCase().includes(q) ||
+      (t.email || '').toLowerCase().includes(q) ||
+      (t.skills || '').toLowerCase().includes(q) ||
+      (t.specialization || '').toLowerCase().includes(q)
+    );
+  });
+
+  const allVisibleSelected =
+    filteredTalents.length > 0 && filteredTalents.every((t) => selectedIds.has(t.id));
+
   const toggleSelectAll = () => {
-    if (selectedIds.size === talents.length) {
-      setSelectedIds(new Set());
+    const newSelected = new Set(selectedIds);
+    if (allVisibleSelected) {
+      filteredTalents.forEach((t) => newSelected.delete(t.id));
     } else {
-      setSelectedIds(new Set(talents.map(t => t.id)));
+      filteredTalents.forEach((t) => newSelected.add(t.id));
     }
+    setSelectedIds(newSelected);
   };
 
   const handleSendMail = async () => {
@@ -221,10 +241,10 @@ const RecruiterMail: React.FC = () => {
         </button>
       </header>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '400px 1fr', gap: '32px', alignItems: 'start' }}>
+      <div className="recruiter-mail-grid">
 
         {/* Left Column: Filter & Talent List */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', minWidth: 0 }}>
 
           {/* Search Card */}
           <div style={{ background: '#fff', padding: '24px', borderRadius: '24px', border: '1px solid #e2e8f0', boxShadow: '0 4px 20px rgba(0,0,0,0.02)' }}>
@@ -247,9 +267,9 @@ const RecruiterMail: React.FC = () => {
                       color: searchParams.skill ? nestNavy : '#1e293b', fontWeight: 500, transition: 'all 0.3s'
                     }}
                   >
-                    <Code size={16} style={{ position: 'absolute', left: '16px', color: nestNavy }} />
-                    <span>{searchParams.skill || 'All Skills'}</span>
-                    <ChevronDown size={14} style={{ color: nestRed, transform: activeDropdown === 'skill' ? 'rotate(180deg)' : 'rotate(0)', transition: '0.3s' }} />
+                    <Code size={16} style={{ position: 'absolute', left: '16px', color: nestNavy, flexShrink: 0 }} />
+                    <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left' }}>{searchParams.skill || 'All Skills'}</span>
+                    <ChevronDown size={14} style={{ color: nestRed, flexShrink: 0, marginLeft: '8px', transform: activeDropdown === 'skill' ? 'rotate(180deg)' : 'rotate(0)', transition: '0.3s' }} />
                   </div>
 
                   <AnimatePresence>
@@ -308,9 +328,9 @@ const RecruiterMail: React.FC = () => {
                       color: searchParams.specialization ? nestNavy : '#1e293b', fontWeight: 500, transition: 'all 0.3s'
                     }}
                   >
-                    <BookOpen size={16} style={{ position: 'absolute', left: '16px', color: nestNavy }} />
-                    <span>{searchParams.specialization || 'All Specializations'}</span>
-                    <ChevronDown size={14} style={{ color: nestRed, transform: activeDropdown === 'spec' ? 'rotate(180deg)' : 'rotate(0)', transition: '0.3s' }} />
+                    <BookOpen size={16} style={{ position: 'absolute', left: '16px', color: nestNavy, flexShrink: 0 }} />
+                    <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left' }}>{searchParams.specialization || 'All Specializations'}</span>
+                    <ChevronDown size={14} style={{ color: nestRed, flexShrink: 0, marginLeft: '8px', transform: activeDropdown === 'spec' ? 'rotate(180deg)' : 'rotate(0)', transition: '0.3s' }} />
                   </div>
 
                   <AnimatePresence>
@@ -369,9 +389,9 @@ const RecruiterMail: React.FC = () => {
                       color: searchParams.job_id ? nestNavy : '#1e293b', fontWeight: 500, transition: 'all 0.3s'
                     }}
                   >
-                    <Briefcase size={16} style={{ position: 'absolute', left: '16px', color: nestNavy }} />
-                    <span>{availableJobs.find(j => j.id === searchParams.job_id)?.title || 'All Job Roles'}</span>
-                    <ChevronDown size={14} style={{ color: nestRed, transform: activeDropdown === 'job' ? 'rotate(180deg)' : 'rotate(0)', transition: '0.3s' }} />
+                    <Briefcase size={16} style={{ position: 'absolute', left: '16px', color: nestNavy, flexShrink: 0 }} />
+                    <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left' }}>{availableJobs.find(j => j.id === searchParams.job_id)?.title || 'All Job Roles'}</span>
+                    <ChevronDown size={14} style={{ color: nestRed, flexShrink: 0, marginLeft: '8px', transform: activeDropdown === 'job' ? 'rotate(180deg)' : 'rotate(0)', transition: '0.3s' }} />
                   </div>
 
                   <AnimatePresence>
@@ -434,23 +454,66 @@ const RecruiterMail: React.FC = () => {
           </div>
 
           {/* Results Card */}
-          <div style={{ background: '#fff', borderRadius: '24px', border: '1px solid #e2e8f0', overflow: 'hidden', display: 'flex', flexDirection: 'column', maxHeight: '500px' }}>
-            <div style={{ padding: '16px 20px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc' }}>
+          <div style={{ background: '#fff', borderRadius: '24px', border: '1px solid #e2e8f0', overflow: 'hidden', display: 'flex', flexDirection: 'column', maxHeight: '540px' }}>
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', gap: '8px', flexWrap: 'wrap' }}>
               <span style={{ fontSize: '13px', fontWeight: 800, color: '#475569' }}>
-                {talents.length} Talents Found
+                {recipientSearch ? `${filteredTalents.length} of ${talents.length} Talents` : `${talents.length} Talents Found`}
               </span>
-              {talents.length > 0 && (
+              {filteredTalents.length > 0 && (
                 <button
                   onClick={toggleSelectAll}
                   style={{ background: 'none', border: 'none', color: nestRed, fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
                 >
-                  {selectedIds.size === talents.length ? 'Deselect All' : 'Select All'}
+                  {allVisibleSelected ? 'Deselect All' : 'Select All'}
                 </button>
               )}
             </div>
 
+            {/* Recipient Search Bar */}
+            <div style={{ padding: '12px 16px', borderBottom: '1px solid #f1f5f9', background: '#ffffff' }}>
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <Search size={15} style={{ position: 'absolute', left: '12px', color: '#94a3b8', pointerEvents: 'none' }} />
+                <input
+                  type="text"
+                  placeholder="Search recipients by name, email, or skill..."
+                  value={recipientSearch}
+                  onChange={(e) => setRecipientSearch(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '9px 32px 9px 34px',
+                    borderRadius: '12px',
+                    border: '1px solid #e2e8f0',
+                    background: '#f8fafc',
+                    fontSize: '13px',
+                    color: '#0f172a',
+                    outline: 'none',
+                  }}
+                />
+                {recipientSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setRecipientSearch('')}
+                    aria-label="Clear recipient search"
+                    style={{
+                      position: 'absolute',
+                      right: '10px',
+                      background: 'none',
+                      border: 'none',
+                      color: '#94a3b8',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      padding: 0,
+                    }}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div style={{ overflowY: 'auto', flex: 1 }}>
-              {talents.length === 0 ? (
+              {filteredTalents.length === 0 ? (
                 <div style={{ padding: '40px 20px', textAlign: 'center', color: '#94a3b8' }}>
                   {isLoading ? (
                     <motion.div animate={{ rotate: 360 }} transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}>
@@ -460,11 +523,15 @@ const RecruiterMail: React.FC = () => {
                     <Users size={32} style={{ marginBottom: '12px', opacity: 0.5 }} />
                   )}
                   <p style={{ fontSize: '14px', margin: 0 }}>
-                    {isLoading ? 'Searching for talents...' : 'No talents found matching your criteria. Try clearing filters.'}
+                    {isLoading
+                      ? 'Searching for talents...'
+                      : recipientSearch
+                      ? 'No recipients match your search.'
+                      : 'No talents found matching your criteria. Try clearing filters.'}
                   </p>
                 </div>
               ) : (
-                talents.map((talent) => (
+                filteredTalents.map((talent) => (
                   <div
                     key={talent.id}
                     onClick={() => toggleSelect(talent.id)}
@@ -492,9 +559,9 @@ const RecruiterMail: React.FC = () => {
         </div>
 
         {/* Right Column: Compose Mail */}
-        <div style={{ background: '#fff', borderRadius: '32px', border: '1px solid #e2e8f0', boxShadow: '0 20px 40px rgba(0,0,0,0.04)', display: 'flex', flexDirection: 'column' }}>
-          <div style={{ padding: '24px 32px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <div style={{ background: '#fff', borderRadius: '24px', border: '1px solid #e2e8f0', boxShadow: '0 20px 40px rgba(0,0,0,0.04)', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <div style={{ padding: '20px clamp(16px, 3vw, 32px)', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
               <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#1e293b' }}>Compose Broadcast</h3>
               <span style={{ fontSize: '12px', background: 'rgba(26, 38, 82, 0.05)', color: nestNavy, padding: '4px 10px', borderRadius: '20px', fontWeight: 700 }}>
                 {selectedIds.size} Recipients Selected
@@ -510,7 +577,7 @@ const RecruiterMail: React.FC = () => {
             </div>
           </div>
 
-          <div style={{ padding: '32px' }}>
+          <div style={{ padding: 'clamp(16px, 3vw, 32px)' }}>
             <AnimatePresence mode="wait">
               {showPreview ? (
                 <motion.div
@@ -518,15 +585,16 @@ const RecruiterMail: React.FC = () => {
                   initial={{ opacity: 0, x: 10 }}
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: -10 }}
-                  style={{ minHeight: '400px', background: '#f8fafc', borderRadius: '20px', border: '1px solid #e2e8f0', padding: '24px' }}
+                  style={{ minHeight: '360px', background: '#f8fafc', borderRadius: '20px', border: '1px solid #e2e8f0', padding: 'clamp(16px, 2.5vw, 24px)', maxWidth: '100%', overflow: 'hidden' }}
                 >
                   <div style={{ marginBottom: '20px', paddingBottom: '16px', borderBottom: '1px solid #e2e8f0' }}>
                     <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase', marginBottom: '4px' }}>Subject</div>
-                    <div style={{ fontSize: '18px', fontWeight: 800, color: '#1e293b' }}>{mailContent.subject || '(No Subject)'}</div>
+                    <div style={{ fontSize: '18px', fontWeight: 800, color: '#1e293b', wordBreak: 'break-word' }}>{mailContent.subject || '(No Subject)'}</div>
                   </div>
                   <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase', marginBottom: '8px' }}>Body Preview</div>
                   <div
-                    style={{ fontSize: '15px', color: '#334155', lineHeight: 1.6 }}
+                    className="email-preview-content"
+                    style={{ fontSize: '15px', color: '#334155', lineHeight: 1.6, background: '#ffffff', borderRadius: '14px', border: '1px solid #e2e8f0', padding: 'clamp(14px, 2.5vw, 24px)' }}
                     dangerouslySetInnerHTML={{ __html: mailContent.body || '<p style="color: #94a3b8">Mail body is empty...</p>' }}
                   />
                 </motion.div>
@@ -571,7 +639,7 @@ const RecruiterMail: React.FC = () => {
             </AnimatePresence>
           </div>
 
-          <div style={{ padding: '24px 32px', background: '#f8fafc', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ padding: '20px clamp(16px, 3vw, 32px)', background: '#f8fafc', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               {status && (
                 <motion.div
@@ -874,7 +942,7 @@ const RecruiterMail: React.FC = () => {
                                       </div>
                                     </div>
                                     <strong style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Email Content:</strong>
-                                    <div style={{ marginTop: '4px' }}>{item.body}</div>
+                                    <div className="email-preview-content" style={{ marginTop: '4px' }}>{item.body}</div>
                                   </div>
                                 ) : (
                                   <p style={{

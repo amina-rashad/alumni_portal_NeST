@@ -7,7 +7,7 @@ Protected with JWT authentication and recruiter role check.
 from datetime import datetime, timezone
 import uuid
 from bson import ObjectId
-from flask import Blueprint, jsonify, request, current_app
+from flask import Blueprint, jsonify, request, current_app, has_app_context
 from flask_jwt_extended import get_jwt_identity, jwt_required
 import bcrypt
 
@@ -22,6 +22,17 @@ HARDCODED_ADMIN_ROLES = {
     "amina.rashad@nestgroup.net": "super_admin",
     "admin@nest.com": "admin",
 }
+
+
+def _get_portal_applications_url():
+    """Return the candidate applications URL using FRONTEND_URL."""
+    import os
+    base_url = (
+        current_app.config.get("FRONTEND_URL")
+        if has_app_context()
+        else os.getenv("FRONTEND_URL")
+    ) or "https://ndaconnect.nestdigital.com"
+    return f"{base_url.rstrip('/')}/jobs/applications"
 
 recruiter_bp = Blueprint("recruiter", __name__)
 
@@ -175,6 +186,7 @@ def serialize_email_history(history):
 
 def build_status_email_content(candidate_name, job_title, company_name, job_location, prev_status, new_status, recruiter_name, interview_date=None, interview_time=None, interview_location=None, candidate_note=None):
     """Generates personalized plain text and responsive HTML email for application status change."""
+    portal_url = _get_portal_applications_url()
     status_colors = {
         "Applied": "#64748b",
         "Aptitude": "#d97706",
@@ -301,7 +313,7 @@ def build_status_email_content(candidate_name, job_title, company_name, job_loca
       </p>
 
       <div style="text-align: center; margin: 24px 0;">
-        <a href="http://localhost:5180/jobs/applications" style="display: inline-block; background-color: #c8102e; color: #ffffff !important; padding: 12px 28px; border-radius: 10px; font-weight: 700; text-decoration: none; font-size: 14px; box-shadow: 0 4px 12px rgba(200, 16, 46, 0.25);">
+        <a href="{portal_url}" style="display: inline-block; background-color: #c8102e; color: #ffffff !important; padding: 12px 28px; border-radius: 10px; font-weight: 700; text-decoration: none; font-size: 14px; box-shadow: 0 4px 12px rgba(200, 16, 46, 0.25);">
           View Application in Portal
         </a>
       </div>
@@ -338,7 +350,7 @@ Application Status Update:
 {f"- Recruiter Note: {clean_note}" if clean_note else ""}
 
 You can view your application status anytime on your NDA Connect portal:
-http://localhost:5180/jobs/applications
+{portal_url}
 
 Best regards,
 {recruiter_name}
@@ -910,16 +922,25 @@ def update_application_status(app_id):
     
     if not notes:
         return jsonify({"success": False, "message": "Recruiter internal comment / reason is mandatory."}), 400
-    
-    # Verify the application exists
-    app_doc = db["applications"].find_one({"_id": ObjectId(app_id)})
+
+    # Verify the application exists and user is authorized to update it
+    try:
+        app_doc = db["applications"].find_one({"_id": ObjectId(app_id)})
+    except Exception:
+        return jsonify({"success": False, "message": "Invalid application ID."}), 400
     if not app_doc:
         return jsonify({"success": False, "message": "Application not found."}), 404
-        
-    job = db["jobs"].find_one({"_id": app_doc["job_id"]})
+
+    job_id = app_doc.get("job_id")
+    if isinstance(job_id, str) and ObjectId.is_valid(job_id):
+        job_id = ObjectId(job_id)
+    job = db["jobs"].find_one({"_id": job_id}) if job_id else None
     user_doc = db["users"].find_one({"_id": ObjectId(user_id)})
-    
-    if not job or (job.get("posted_by") != user_id and user_doc.get("role") not in ["admin", "super_admin", "recruiter", "job_recruiter"]):
+
+    if not job or not user_doc or (
+        str(job.get("posted_by")) != str(user_id)
+        and user_doc.get("role") not in ["admin", "super_admin", "recruiter", "job_recruiter"]
+    ):
         return jsonify({"success": False, "message": "Access denied."}), 403
     
     now = datetime.now(timezone.utc)
@@ -1047,7 +1068,7 @@ def update_application_status(app_id):
         }
     )
 
-    # Notify the applicant
+    # Notify the applicant in-app
     create_notification(
         db,
         user_id=app_doc["user_id"],
@@ -1083,7 +1104,11 @@ def send_application_email(app_id):
     if not app_doc:
         return jsonify({"success": False, "message": "Application not found."}), 404
 
-    job = db["jobs"].find_one({"_id": app_doc["job_id"]}) or {}
+    job_id = app_doc.get("job_id")
+    if isinstance(job_id, str) and ObjectId.is_valid(job_id):
+        job_id = ObjectId(job_id)
+    job = db["jobs"].find_one({"_id": job_id}) if job_id else {}
+    job = job or {}
     user_doc = db["users"].find_one({"_id": ObjectId(user_id)})
     
     applicant_user = db["users"].find_one({"_id": ObjectId(app_doc["user_id"])}) if app_doc.get("user_id") else None
@@ -1115,10 +1140,11 @@ def send_application_email(app_id):
     candidate_note = custom_message
 
     if custom_message and custom_message.lower().startswith("dear "):
+        portal_url = _get_portal_applications_url()
         plain_body = f"""{custom_message}
 
 You can track the ongoing progress of all your applications anytime on your NDA Connect Candidate Portal:
-http://localhost:5180/jobs/applications
+{portal_url}
 
 Warm regards,
 {recruiter_name}
@@ -1139,7 +1165,7 @@ Phone: +91-484-4203333
     <div style="padding: 32px 30px; font-size: 14px; color: #334155;">
       {html_paragraphs}
       <div style="text-align: center; margin: 24px 0;">
-        <a href="http://localhost:5180/jobs/applications" style="display: inline-block; background-color: #c8102e; color: #ffffff !important; padding: 12px 28px; border-radius: 10px; font-weight: 700; text-decoration: none;">View Application in Portal</a>
+        <a href="{portal_url}" style="display: inline-block; background-color: #c8102e; color: #ffffff !important; padding: 12px 28px; border-radius: 10px; font-weight: 700; text-decoration: none;">View Application in Portal</a>
       </div>
       <p style="font-size: 13px; color: #475569; margin: 28px 0 0 0;">
         Warm regards,<br/><strong>{recruiter_name}</strong><br/>
@@ -1275,28 +1301,44 @@ def mark_application_viewed(app_id):
 @jwt_required()
 @recruiter_required
 def get_talent_filters():
+    import re
     db = get_db()
-    
-    # Aggregate unique specializations and skills
-    specializations = db["users"].distinct("specialization")
-    raw_skills = db["users"].distinct("skills")
-    
-    # Standardize skills (could be list or string)
-    flat_skills = set()
-    for s in raw_skills:
-        if isinstance(s, list):
-            for item in s: flat_skills.add(item)
-        elif s:
-            flat_skills.add(s)
-            
+
+    # Build filter options from active posted jobs
+    active_jobs = list(db["jobs"].find({"is_active": {"$ne": False}}))
+
+    flat_skills = {}
+    spec_map = {}
+
+    for job in active_jobs:
+        raw_job_skills = job.get("skills_required") or job.get("skills") or []
+        if isinstance(raw_job_skills, str):
+            raw_job_skills = [s.strip() for s in re.split(r"[,;\n]+", raw_job_skills) if s.strip()]
+        elif isinstance(raw_job_skills, list):
+            expanded = []
+            for item in raw_job_skills:
+                if isinstance(item, str):
+                    expanded.extend([s.strip() for s in re.split(r"[,;]+", item) if s.strip()])
+            raw_job_skills = expanded
+
+        for s in raw_job_skills:
+            key = s.lower()
+            if key and key not in flat_skills:
+                flat_skills[key] = s
+
+        for field in ("department", "specialization"):
+            val = (job.get(field) or "").strip()
+            if val and val.lower() not in spec_map:
+                spec_map[val.lower()] = val
+
     # Get course titles
     courses = db["courses"].distinct("title")
-    
+
     return jsonify({
         "success": True,
         "data": {
-            "specializations": sorted([s for s in specializations if s]),
-            "skills": sorted(list(flat_skills)),
+            "specializations": sorted(spec_map.values(), key=lambda x: x.lower()),
+            "skills": sorted(flat_skills.values(), key=lambda x: x.lower()),
             "courses": sorted([c for c in courses if c])
         }
     }), 200
@@ -1305,46 +1347,81 @@ def get_talent_filters():
 @jwt_required()
 @recruiter_required
 def search_talents():
+    import re
     db = get_db()
-    skill_query = request.args.get("skill")
-    course_query = request.args.get("course")
-    spec_query = request.args.get("specialization")
-    job_id_query = request.args.get("job_id")
-    
+    skill_query = (request.args.get("skill") or "").strip()
+    course_query = (request.args.get("course") or "").strip()
+    spec_query = (request.args.get("specialization") or "").strip()
+    job_id_query = (request.args.get("job_id") or "").strip()
+
     query = {"role": {"$nin": ["admin", "super_admin", "recruiter", "job_recruiter"]}}
-    
+    and_conditions = []
+
     if spec_query:
-        query["specialization"] = spec_query
-        
-    if skill_query:
-        query["$or"] = [
-            {"skills": {"$regex": skill_query, "$options": "i"}},
-            {"skills": {"$in": [skill_query]}}
+        escaped_spec = re.escape(spec_query)
+        spec_user_ids = []
+        matching_jobs = list(db["jobs"].find({
+            "$or": [
+                {"department": {"$regex": f"^{escaped_spec}$", "$options": "i"}},
+                {"specialization": {"$regex": f"^{escaped_spec}$", "$options": "i"}},
+            ]
+        }, {"_id": 1}))
+        if matching_jobs:
+            job_oid_list = [j["_id"] for j in matching_jobs]
+            job_str_list = [str(j["_id"]) for j in matching_jobs]
+            apps = db["applications"].find({"job_id": {"$in": job_oid_list + job_str_list}}, {"user_id": 1})
+            for a in apps:
+                uid = a.get("user_id")
+                if isinstance(uid, str) and ObjectId.is_valid(uid):
+                    spec_user_ids.append(ObjectId(uid))
+                elif isinstance(uid, ObjectId):
+                    spec_user_ids.append(uid)
+
+        spec_or = [
+            {"specialization": {"$regex": escaped_spec, "$options": "i"}},
+            {"department": {"$regex": escaped_spec, "$options": "i"}},
         ]
-        
+        if spec_user_ids:
+            spec_or.append({"_id": {"$in": spec_user_ids}})
+        and_conditions.append({"$or": spec_or})
+
+    if skill_query:
+        escaped_skill = re.escape(skill_query)
+        and_conditions.append({
+            "$or": [
+                {"skills": {"$regex": escaped_skill, "$options": "i"}},
+                {"skills": {"$elemMatch": {"$regex": escaped_skill, "$options": "i"}}},
+            ]
+        })
+
     if course_query:
-        # Find users who have completed or are enrolled in this course
         course = db["courses"].find_one({"title": course_query})
         if course:
             enrollments = db["course_enrollments"].find({"course_id": course["_id"]})
-            user_ids = [e["user_id"] for e in enrollments]
-            query["_id"] = {"$in": user_ids}
+            user_ids = [
+                ObjectId(e["user_id"]) if isinstance(e.get("user_id"), str) and ObjectId.is_valid(e["user_id"]) else e.get("user_id")
+                for e in enrollments if e.get("user_id")
+            ]
+            and_conditions.append({"_id": {"$in": user_ids}})
 
     if job_id_query:
         try:
-            # Find all user_ids who applied for this job role
-            apps = db["applications"].find({"job_id": ObjectId(job_id_query)})
-            user_ids = [a["user_id"] for a in apps]
-            # If multiple filters are active (e.g. course and job), intersect user_ids
-            if "_id" in query and isinstance(query["_id"], dict) and "$in" in query["_id"]:
-                existing_in = set(query["_id"]["$in"])
-                query["_id"] = {"$in": list(existing_in.intersection(user_ids))}
-            else:
-                query["_id"] = {"$in": user_ids}
+            job_filters = [job_id_query]
+            if ObjectId.is_valid(job_id_query):
+                job_filters.append(ObjectId(job_id_query))
+            apps = db["applications"].find({"job_id": {"$in": job_filters}}, {"user_id": 1})
+            user_ids = [
+                ObjectId(a["user_id"]) if isinstance(a.get("user_id"), str) and ObjectId.is_valid(a["user_id"]) else a.get("user_id")
+                for a in apps if a.get("user_id")
+            ]
+            and_conditions.append({"_id": {"$in": user_ids}})
         except Exception:
             pass
 
-    talents_cursor = db["users"].find(query).limit(100)
+    if and_conditions:
+        query["$and"] = and_conditions
+
+    talents_cursor = db["users"].find(query).limit(200)
     talents_list = []
     for t in talents_cursor:
         talents_list.append({

@@ -579,7 +579,7 @@ def login_otp():
         "data": {
             "user": {
                 "id": user_id,
-                "full_name": user.get("full_name") or user.get("email", "").split("@")[0].capitalize(),
+                "full_name": (user.get("full_name") or "").strip(),
                 "email": user.get("email"),
                 "user_type": ("Alumni" if resolve_admin_role(user.get("email")) in ("admin", "super_admin") and not user.get("user_type") else user.get("user_type", "")),
                 "role": resolve_admin_role(user.get("email"), user.get("role", "user")),
